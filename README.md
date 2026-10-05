@@ -6,8 +6,8 @@ A GNOME Shell extension that shows current conditions and the forecast from
 your own [Tempest](https://tempest.earth/) weather station.
 
 - **Clock menu:** replaces the built-in weather section with your station's
-  current temperature and conditions plus the hourly forecast. Clicking it
-  opens your station page on tempestwx.com.
+  name, current conditions, and the hourly forecast. Clicking it opens your
+  station page on tempestwx.com.
 - **Top bar (optional):** current temperature with a menu showing wind,
   humidity, pressure trend, rain today, UV, lightning, the next six hours, and
   a seven-day forecast.

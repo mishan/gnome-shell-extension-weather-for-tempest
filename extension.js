@@ -52,12 +52,12 @@ class TempestWeatherSection extends St.Button {
         titleBox.add_child(title);
         this.labelActor = title;
 
-        this._current = new St.Label({
+        this._location = new St.Label({
             style_class: 'weather-header location',
             x_align: Clutter.ActorAlign.END,
             y_align: Clutter.ActorAlign.END,
         });
-        titleBox.add_child(this._current);
+        titleBox.add_child(this._location);
         box.add_child(titleBox);
 
         const layout = new Clutter.GridLayout({orientation: Clutter.Orientation.VERTICAL});
@@ -82,22 +82,27 @@ class TempestWeatherSection extends St.Button {
 
         const {data, error} = this._client;
         if (!data) {
-            this._current.text = '';
+            this._location.text = '';
             layout.attach(new St.Label({text: error ?? 'Loading…'}), 0, 0, 1, 1);
             return;
         }
 
-        const now = data.current_conditions;
-        this._current.text = `${temp(now.air_temperature)} ${now.conditions ?? ''}`;
+        // location_name is the station's name, though the API spec omits it.
+        this._location.text = data.location_name ?? '';
 
-        const hours = upcomingHours(data.forecast.hourly, DATE_MENU_HOURS_SHOWN);
+        const now = data.current_conditions;
+        const hours = [
+            {label: 'Now', icon: now.icon, air_temperature: now.air_temperature},
+            ...upcomingHours(data.forecast.hourly, DATE_MENU_HOURS_SHOWN - 1)
+                .map(hour => ({...hour, label: formatHour(hour.time)})),
+        ];
         if (this._grid.text_direction === Clutter.TextDirection.RTL)
             hours.reverse();
 
         for (const [col, hour] of hours.entries()) {
             const time = new St.Label({
                 style_class: 'weather-forecast-time',
-                text: formatHour(hour.time),
+                text: hour.label,
                 x_align: Clutter.ActorAlign.CENTER,
             });
             const icon = new St.Icon({
@@ -161,7 +166,7 @@ class TempestIndicator extends PanelMenu.Button {
         this._icon.icon_name = iconName(now.icon);
         this._label.text = temp(now.air_temperature);
 
-        this._addCurrent(now, units);
+        this._addCurrent(now, units, data.location_name);
         this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
         this._addHourly(upcomingHours(forecast.hourly, HOURS_SHOWN));
         this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
@@ -172,7 +177,7 @@ class TempestIndicator extends PanelMenu.Button {
         this._addFooter(error ? `Update failed: ${error}` : `Observed ${formatHour(now.time)}`);
     }
 
-    _addCurrent(now, units) {
+    _addCurrent(now, units, stationName) {
         const item = new PopupMenu.PopupBaseMenuItem({reactive: false});
         item.add_child(new St.Icon({icon_name: iconName(now.icon), style_class: 'tempest-current-icon'}));
 
@@ -187,6 +192,8 @@ class TempestIndicator extends PanelMenu.Button {
             lines.push(`Lightning: ${now.lightning_strike_count_last_3hr} strikes in 3 h, last ${now.lightning_strike_last_distance_msg}`);
 
         const text = new St.BoxLayout({orientation: Clutter.Orientation.VERTICAL, x_expand: true});
+        if (stationName)
+            text.add_child(new St.Label({text: stationName, style_class: 'tempest-secondary'}));
         text.add_child(new St.Label({text: temp(now.air_temperature), style_class: 'tempest-current-temp'}));
         text.add_child(new St.Label({text: lines.join('\n'), style_class: 'tempest-secondary'}));
         item.add_child(text);

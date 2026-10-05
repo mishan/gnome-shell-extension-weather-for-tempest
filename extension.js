@@ -13,6 +13,7 @@ import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
+import {EventEmitter} from 'resource:///org/gnome/shell/misc/signals.js';
 import {formatTime as formatShellTime} from 'resource:///org/gnome/shell/misc/dateUtils.js';
 
 Gio._promisify(Soup.Session.prototype, 'send_and_read_async');
@@ -22,12 +23,20 @@ const HOURS_SHOWN = 6;
 const DATE_MENU_HOURS_SHOWN = 5;
 const DAYS_SHOWN = 7;
 
-const UNIT_PARAMS = {
-    imperial: {units_temp: 'f', units_wind: 'mph', units_pressure: 'inhg', units_precip: 'in', units_distance: 'mi'},
-    metric: {units_temp: 'c', units_wind: 'kph', units_pressure: 'hpa', units_precip: 'mm', units_distance: 'km'},
+const UNITS = {
+    imperial: {
+        params: {units_temp: 'f', units_wind: 'mph', units_pressure: 'inhg', units_precip: 'in', units_distance: 'mi'},
+        wind: 'mph',
+        pressure: 'inHg',
+        precip: 'in',
+    },
+    metric: {
+        params: {units_temp: 'c', units_wind: 'kph', units_pressure: 'hpa', units_precip: 'mm', units_distance: 'km'},
+        wind: 'km/h',
+        pressure: 'hPa',
+        precip: 'mm',
+    },
 };
-
-const UNIT_LABELS = {inhg: 'inHg', hpa: 'hPa', mb: 'mb', mmhg: 'mmHg'};
 
 // Tempest icon names → Adwaita symbolic weather icons.
 const ICONS = {
@@ -53,39 +62,42 @@ const ICONS = {
 };
 
 const iconName = icon => `${ICONS[icon] ?? 'weather-severe-alert'}-symbolic`;
-const temp = value => `${Math.round(value)}°`;
+const round = value => Number.isFinite(value) ? Math.round(value) : '--';
+const temp = value => `${round(value)}°`;
 const formatHour = unix => formatShellTime(new Date(unix * 1000), {timeOnly: true, ampm: false});
 
-class TempestClient extends GObject.Object {
-    static {
-        GObject.registerClass({Signals: {'changed': {}}}, this);
-    }
-
+class TempestClient extends EventEmitter {
     constructor(settings) {
         super();
 
         this.data = null;
+        this.units = null;
         this.error = null;
         this._settings = settings;
         this._session = new Soup.Session();
         this._cancellable = null;
         this._timeoutId = 0;
 
-        const schedule = () => this._schedule();
+        // Don't keep showing data for a different station or unit system.
+        const reset = () => {
+            this._setResult(null, null, null);
+            this.refresh();
+        };
         settings.connectObject(
-            'changed::station-id', schedule,
-            'changed::token', schedule,
-            'changed::units', schedule,
-            'changed::refresh-interval', schedule,
+            'changed::station-id', reset,
+            'changed::token', reset,
+            'changed::units', reset,
+            'changed::refresh-interval', () => this._restartTimer(),
             this);
-        this._schedule();
+        this._restartTimer();
+        this.refresh();
     }
 
     get stationId() {
         return this._settings.get_string('station-id');
     }
 
-    _schedule() {
+    _restartTimer() {
         if (this._timeoutId)
             GLib.source_remove(this._timeoutId);
         this._timeoutId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT,
@@ -94,23 +106,24 @@ class TempestClient extends GObject.Object {
                 this.refresh();
                 return GLib.SOURCE_CONTINUE;
             });
-        this.refresh();
     }
 
     async refresh() {
+        this._cancellable?.cancel();
+
         const token = this._settings.get_string('token');
         if (!this.stationId || !token) {
-            this._setResult(null, 'Set your station ID and access token in the preferences.');
+            this._setResult(null, null, 'Set your station ID and access token in the preferences.');
             return;
         }
 
-        this._cancellable?.cancel();
         const cancellable = this._cancellable = new Gio.Cancellable();
+        const units = UNITS[this._settings.get_string('units')];
 
         const message = Soup.Message.new_from_encoded_form('GET', API_URL, Soup.form_encode_hash({
             station_id: this.stationId,
             token,
-            ...UNIT_PARAMS[this._settings.get_string('units')],
+            ...units.params,
         }));
 
         try {
@@ -119,17 +132,19 @@ class TempestClient extends GObject.Object {
                 throw new Error(`HTTP ${message.get_status()} ${message.get_reason_phrase()}`);
 
             const data = JSON.parse(new TextDecoder().decode(bytes.get_data()));
-            if (!data.current_conditions)
-                throw new Error(data.status?.status_message ?? 'No current conditions in response');
-            this._setResult(data, null);
+            if (!data.current_conditions || !data.forecast?.hourly || !data.forecast?.daily)
+                throw new Error(data.status?.status_message ?? 'Incomplete forecast in response');
+            this._setResult(data, units, null);
         } catch (e) {
+            // Keep the last good data through transient failures such as resume from suspend.
             if (!e.matches?.(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED))
-                this._setResult(null, e.message);
+                this._setResult(this.data, this.units, e.message);
         }
     }
 
-    _setResult(data, error) {
+    _setResult(data, units, error) {
         this.data = data;
+        this.units = units;
         this.error = error;
         this.emit('changed');
     }
@@ -191,10 +206,10 @@ class TempestWeatherSection extends St.Button {
     }
 
     vfunc_clicked() {
-        if (this._client.stationId)
-            Gio.AppInfo.launch_default_for_uri(`https://tempestwx.com/station/${this._client.stationId}`, null);
         Main.overview.hide();
         Main.panel.closeCalendar();
+        if (this._client.stationId)
+            Gio.AppInfo.launch_default_for_uri(`https://tempestwx.com/station/${this._client.stationId}`, null);
     }
 
     _sync() {
@@ -209,7 +224,7 @@ class TempestWeatherSection extends St.Button {
         }
 
         const now = data.current_conditions;
-        this._current.text = `${temp(now.air_temperature)} ${now.conditions}`;
+        this._current.text = `${temp(now.air_temperature)} ${now.conditions ?? ''}`;
 
         const hours = data.forecast.hourly.slice(0, DATE_MENU_HOURS_SHOWN);
         if (this._grid.text_direction === Clutter.TextDirection.RTL)
@@ -267,18 +282,18 @@ class TempestIndicator extends PanelMenu.Button {
     }
 
     _sync() {
-        const {data, error} = this._client;
+        const {data, units, error} = this._client;
         this.menu.removeAll();
 
         if (!data) {
             this._icon.icon_name = 'weather-severe-alert-symbolic';
             this._label.text = error ? '--' : '…';
             this.menu.addMenuItem(new PopupMenu.PopupMenuItem(error ?? 'Loading…', {reactive: false}));
-            this._addFooter(null);
+            this._addFooter('');
             return;
         }
 
-        const {current_conditions: now, forecast, units} = data;
+        const {current_conditions: now, forecast} = data;
         this._icon.icon_name = iconName(now.icon);
         this._label.text = temp(now.air_temperature);
 
@@ -290,20 +305,19 @@ class TempestIndicator extends PanelMenu.Button {
             const name = i === 0 ? 'Today' : GLib.DateTime.new_from_unix_local(day.day_start_local).format('%a');
             this._addDay(day, name);
         }
-        this._addFooter(now.time);
+        this._addFooter(error ? `Update failed: ${error}` : `Observed ${formatHour(now.time)}`);
     }
 
     _addCurrent(now, units) {
         const item = new PopupMenu.PopupBaseMenuItem({reactive: false});
         item.add_child(new St.Icon({icon_name: iconName(now.icon), style_class: 'tempest-current-icon'}));
 
-        const pressure = UNIT_LABELS[units.units_pressure] ?? units.units_pressure;
         const lines = [
-            `${now.conditions}, feels like ${temp(now.feels_like)}`,
-            `Wind ${Math.round(now.wind_avg)} ${units.units_wind} ${now.wind_direction_cardinal}, gusts ${Math.round(now.wind_gust)}`,
-            `Humidity ${now.relative_humidity}%, dew point ${temp(now.dew_point)}`,
-            `Pressure ${now.sea_level_pressure} ${pressure}, ${now.pressure_trend}`,
-            `Rain today ${now.precip_accum_local_day} ${units.units_precip}, UV ${now.uv}`,
+            `${now.conditions ?? ''}, feels like ${temp(now.feels_like)}`,
+            `Wind ${round(now.wind_avg)} ${units.wind} ${now.wind_direction_cardinal ?? ''}, gusts ${round(now.wind_gust)}`,
+            `Humidity ${round(now.relative_humidity)}%, dew point ${temp(now.dew_point)}`,
+            `Pressure ${now.sea_level_pressure ?? '--'} ${units.pressure}, ${now.pressure_trend ?? 'unknown'}`,
+            `Rain today ${now.precip_accum_local_day ?? '--'} ${units.precip}, UV ${round(now.uv)}`,
         ];
         if (now.lightning_strike_count_last_3hr > 0)
             lines.push(`Lightning: ${now.lightning_strike_count_last_3hr} strikes in 3 h, last ${now.lightning_strike_last_distance_msg}`);
@@ -340,7 +354,7 @@ class TempestIndicator extends PanelMenu.Button {
         const item = new PopupMenu.PopupBaseMenuItem({reactive: false});
         item.add_child(new St.Label({text: name, style_class: 'tempest-day-name'}));
         item.add_child(new St.Icon({icon_name: iconName(day.icon), style_class: 'popup-menu-icon'}));
-        item.add_child(new St.Label({text: day.conditions, x_expand: true}));
+        item.add_child(new St.Label({text: day.conditions ?? '', x_expand: true}));
         item.add_child(new St.Label({
             text: day.precip_probability ? `${day.precip_probability}%` : '',
             style_class: 'tempest-precip',
@@ -352,9 +366,8 @@ class TempestIndicator extends PanelMenu.Button {
         this.menu.addMenuItem(item);
     }
 
-    _addFooter(observedAt) {
-        this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem(
-            observedAt ? `Observed ${formatHour(observedAt)}` : ''));
+    _addFooter(status) {
+        this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem(status));
         this.menu.addAction('Refresh', () => this._client.refresh());
         this.menu.addAction('Preferences', () => this._extension.openPreferences());
     }
@@ -368,7 +381,7 @@ export default class WeatherForTempestExtension extends Extension {
         // Swap the Shell's GWeather-backed section in the clock menu for ours.
         const original = Main.panel.statusArea.dateMenu._weatherItem;
         this._weatherSection = new TempestWeatherSection(this._client);
-        original.get_parent().replace_child(original, this._weatherSection);
+        original.get_parent()?.replace_child(original, this._weatherSection);
 
         this._settings.connectObject('changed::show-indicator', () => this._syncIndicator(), this);
         this._syncIndicator();
@@ -391,7 +404,7 @@ export default class WeatherForTempestExtension extends Extension {
         this._indicator = null;
 
         const original = Main.panel.statusArea.dateMenu._weatherItem;
-        this._weatherSection.get_parent().replace_child(this._weatherSection, original);
+        this._weatherSection.get_parent()?.replace_child(this._weatherSection, original);
         this._weatherSection.destroy();
         this._weatherSection = null;
 

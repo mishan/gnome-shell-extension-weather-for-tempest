@@ -1,0 +1,35 @@
+.tempest-current-temp {
+    font-size: 2em;
+    font-weight: bold;
+}
+
+.tempest-current-icon {
+    icon-size: 48px;
+}
+
+.tempest-hour {
+    min-width: 3.5em;
+    spacing: 4px;
+}
+
+.tempest-day-name {
+    min-width: 3.5em;
+}
+
+.tempest-precip {
+    min-width: 3em;
+    text-align: right;
+}
+
+.tempest-high-low {
+    min-width: 5.5em;
+    text-align: right;
+}
+
+.tempest-secondary {
+    font-size: 0.9em;
+}
+
+.tempest-hour, .tempest-precip, .tempest-high-low {
+    font-feature-settings: "tnum";
+}

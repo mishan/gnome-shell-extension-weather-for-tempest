@@ -1,0 +1,11 @@
+{
+  "name": "Weather for Tempest",
+  "description": "Current conditions and forecast from your own Tempest weather station, in the top bar and the clock menu.",
+  "uuid": "weather-for-tempest@nasledov.com",
+  "settings-schema": "org.gnome.shell.extensions.weather-for-tempest",
+  "shell-version": [
+    "51"
+  ],
+  "url": "https://github.com/mishan/gnome-shell-extension-weather-for-tempest",
+  "version": 1
+}

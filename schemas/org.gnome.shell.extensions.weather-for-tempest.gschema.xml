@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.gnome.shell.extensions.weather-for-tempest"
+          path="/org/gnome/shell/extensions/weather-for-tempest/">
+    <key name="station-id" type="s">
+      <default>''</default>
+      <summary>Tempest station ID</summary>
+    </key>
+    <key name="token" type="s">
+      <default>''</default>
+      <summary>Tempest personal access token</summary>
+    </key>
+    <key name="units" type="s">
+      <choices>
+        <choice value="imperial"/>
+        <choice value="metric"/>
+      </choices>
+      <default>'imperial'</default>
+      <summary>Unit system</summary>
+    </key>
+    <key name="refresh-interval" type="u">
+      <range min="1" max="60"/>
+      <default>5</default>
+      <summary>Refresh interval in minutes</summary>
+    </key>
+    <key name="show-indicator" type="b">
+      <default>true</default>
+      <summary>Show current conditions in the top bar</summary>
+    </key>
+  </schema>
+</schemalist>

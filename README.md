@@ -1,5 +1,7 @@
 # Weather for Tempest
 
+[![CI](https://github.com/mishan/gnome-shell-extension-weather-for-tempest/actions/workflows/ci.yml/badge.svg)](https://github.com/mishan/gnome-shell-extension-weather-for-tempest/actions/workflows/ci.yml)
+
 A GNOME Shell extension that shows current conditions and the forecast from
 your own [Tempest](https://tempest.earth/) weather station.
 

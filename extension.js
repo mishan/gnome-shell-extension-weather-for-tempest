@@ -5,7 +5,6 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import Pango from 'gi://Pango';
-import Soup from 'gi://Soup?version=3.0';
 import St from 'gi://St';
 
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
@@ -13,155 +12,15 @@ import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
-import {EventEmitter} from 'resource:///org/gnome/shell/misc/signals.js';
 import {formatTime as formatShellTime} from 'resource:///org/gnome/shell/misc/dateUtils.js';
 
-Gio._promisify(Soup.Session.prototype, 'send_and_read_async');
+import {TempestClient, iconName, round, temp, upcomingDays, upcomingHours} from './tempest.js';
 
-const API_URL = 'https://swd.weatherflow.com/swd/rest/better_forecast';
 const HOURS_SHOWN = 6;
 const DATE_MENU_HOURS_SHOWN = 5;
 const DAYS_SHOWN = 7;
 
-const UNITS = {
-    imperial: {
-        params: {units_temp: 'f', units_wind: 'mph', units_pressure: 'inhg', units_precip: 'in', units_distance: 'mi'},
-        wind: 'mph',
-        pressure: 'inHg',
-        precip: 'in',
-    },
-    metric: {
-        params: {units_temp: 'c', units_wind: 'kph', units_pressure: 'hpa', units_precip: 'mm', units_distance: 'km'},
-        wind: 'km/h',
-        pressure: 'hPa',
-        precip: 'mm',
-    },
-};
-
-// Tempest icon names → Adwaita symbolic weather icons.
-const ICONS = {
-    'clear-day': 'weather-clear',
-    'clear-night': 'weather-clear-night',
-    'cloudy': 'weather-overcast',
-    'foggy': 'weather-fog',
-    'partly-cloudy-day': 'weather-few-clouds',
-    'partly-cloudy-night': 'weather-few-clouds-night',
-    'possibly-rainy-day': 'weather-showers-scattered',
-    'possibly-rainy-night': 'weather-showers-scattered',
-    'possibly-sleet-day': 'weather-showers-scattered',
-    'possibly-sleet-night': 'weather-showers-scattered',
-    'possibly-snow-day': 'weather-snow',
-    'possibly-snow-night': 'weather-snow',
-    'possibly-thunderstorm-day': 'weather-storm',
-    'possibly-thunderstorm-night': 'weather-storm',
-    'rainy': 'weather-showers',
-    'sleet': 'weather-showers',
-    'snow': 'weather-snow',
-    'thunderstorm': 'weather-storm',
-    'windy': 'weather-windy',
-};
-
-const iconName = icon => `${ICONS[icon] ?? 'weather-severe-alert'}-symbolic`;
-const round = value => Number.isFinite(value) ? Math.round(value) : '--';
-const temp = value => `${round(value)}°`;
-const upcomingHours = (hourly, count) => hourly.filter(hour => hour.time * 1000 > Date.now()).slice(0, count);
 const formatHour = unix => formatShellTime(new Date(unix * 1000), {timeOnly: true, ampm: false});
-
-class TempestClient extends EventEmitter {
-    constructor(settings) {
-        super();
-
-        this.data = null;
-        this.units = null;
-        this.error = null;
-        this._settings = settings;
-        this._session = new Soup.Session();
-        this._cancellable = null;
-        this._timeoutId = 0;
-
-        // Unlike a failed fetch, these make the current data wrong, so drop it.
-        const reset = () => {
-            this._setResult(null, null, null);
-            this._restartTimer();
-            this.refresh();
-        };
-        settings.connectObject(
-            'changed::station-id', reset,
-            'changed::token', reset,
-            'changed::units', reset,
-            'changed::refresh-interval', () => this._restartTimer(),
-            this);
-        this._restartTimer();
-        this.refresh();
-    }
-
-    get stationId() {
-        return this._settings.get_string('station-id');
-    }
-
-    _restartTimer() {
-        if (this._timeoutId)
-            GLib.source_remove(this._timeoutId);
-        this._timeoutId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT,
-            this._settings.get_uint('refresh-interval') * 60,
-            () => {
-                this.refresh();
-                return GLib.SOURCE_CONTINUE;
-            });
-    }
-
-    async refresh() {
-        this._cancellable?.cancel();
-
-        const token = this._settings.get_string('token');
-        if (!this.stationId || !token) {
-            this._setResult(null, null, 'Set your station ID and access token in the preferences.');
-            return;
-        }
-
-        const cancellable = this._cancellable = new Gio.Cancellable();
-        const units = UNITS[this._settings.get_string('units')];
-
-        const message = Soup.Message.new_from_encoded_form('GET', API_URL, Soup.form_encode_hash({
-            station_id: this.stationId,
-            token,
-            ...units.params,
-        }));
-
-        try {
-            const bytes = await this._session.send_and_read_async(message, GLib.PRIORITY_DEFAULT, cancellable);
-            // A newer refresh may have started after the response arrived but before this ran.
-            if (cancellable.is_cancelled())
-                return;
-            if (message.get_status() !== Soup.Status.OK)
-                throw new Error(`HTTP ${message.get_status()} ${message.get_reason_phrase()}`);
-
-            const data = JSON.parse(new TextDecoder().decode(bytes.get_data()));
-            if (!data.current_conditions || !data.forecast?.hourly || !data.forecast?.daily)
-                throw new Error(data.status?.status_message ?? 'Incomplete forecast in response');
-            this._setResult(data, units, null);
-        } catch (e) {
-            // Keep the last good data through transient failures such as resume from suspend.
-            if (!cancellable.is_cancelled())
-                this._setResult(this.data, this.units, e.message);
-        }
-    }
-
-    _setResult(data, units, error) {
-        this.data = data;
-        this.units = units;
-        this.error = error;
-        this.emit('changed');
-    }
-
-    destroy() {
-        this._settings.disconnectObject(this);
-        this._cancellable?.cancel();
-        if (this._timeoutId)
-            GLib.source_remove(this._timeoutId);
-        this._timeoutId = 0;
-    }
-}
 
 // Mirrors the structure and style classes of the Shell's own WeatherSection
 // in dateMenu.js so it is themed identically.
@@ -306,9 +165,7 @@ class TempestIndicator extends PanelMenu.Button {
         this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
         this._addHourly(upcomingHours(forecast.hourly, HOURS_SHOWN));
         this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
-        // A day lasts until the next one starts, which also handles DST days.
-        const days = forecast.daily.filter((day, i) => (forecast.daily[i + 1]?.day_start_local ?? Infinity) * 1000 > Date.now());
-        for (const [i, day] of days.slice(0, DAYS_SHOWN).entries()) {
+        for (const [i, day] of upcomingDays(forecast.daily, DAYS_SHOWN).entries()) {
             const name = i === 0 ? 'Today' : GLib.DateTime.new_from_unix_local(day.day_start_local).format('%a');
             this._addDay(day, name);
         }

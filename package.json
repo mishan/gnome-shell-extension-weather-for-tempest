@@ -1,0 +1,13 @@
+{
+  "name": "gnome-shell-extension-weather-for-tempest",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "lint": "eslint .",
+    "test": "glib-compile-schemas --strict schemas && GSETTINGS_SCHEMA_DIR=schemas GSETTINGS_BACKEND=memory gjs -m tests/tempest.test.js"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.12.0"
+  }
+}

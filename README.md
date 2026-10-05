@@ -15,7 +15,7 @@ Requires GNOME Shell 51.
 ## Install
 
 ```sh
-gnome-extensions pack --force .
+gnome-extensions pack --force --extra-source=tempest.js .
 gnome-extensions install --force weather-for-tempest@nasledov.com.shell-extension.zip
 ```
 
@@ -44,6 +44,15 @@ dbus-run-session gnome-shell --devkit
 ```
 
 To follow errors: `journalctl --user -f /usr/bin/gnome-shell`
+
+`tempest.js` holds the code that doesn't depend on GNOME Shell so it can be
+tested with plain gjs. Run the tests and linter with:
+
+```sh
+npm install
+npm test
+npm run lint
+```
 
 ## License
 

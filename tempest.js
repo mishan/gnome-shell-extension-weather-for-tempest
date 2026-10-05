@@ -132,7 +132,7 @@ export class TempestClient extends GObject.Object {
 
             const data = JSON.parse(new TextDecoder().decode(bytes.get_data()));
             if (!data.current_conditions || !data.forecast?.hourly || !data.forecast?.daily)
-                throw new Error(data.status?.status_code ? data.status.status_message : 'Incomplete forecast in response');
+                throw new Error((data.status?.status_code && data.status.status_message) || 'Incomplete forecast in response');
             this._setResult(data, units, null);
         } catch (e) {
             // Keep the last good data through transient failures such as resume from suspend.

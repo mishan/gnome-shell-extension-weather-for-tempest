@@ -123,11 +123,17 @@ test('keeps the last good data when a later fetch fails', () => {
     });
 });
 
-test('reports an incomplete response without echoing a success status', () => {
-    return withClient(credentials, (q, respond) => respond(200, {...forecast(q.station_id), forecast: undefined}), async client => {
-        await nextChange(client);
-        assertEqual([client.data, client.error], [null, 'Incomplete forecast in response']);
-    });
+test('reports an incomplete response, using the API status message only for errors', async () => {
+    for (const [status, expected] of [
+        [{status_code: 0, status_message: 'SUCCESS'}, 'Incomplete forecast in response'],
+        [{status_code: 401}, 'Incomplete forecast in response'],
+        [{status_code: 404, status_message: 'NOT FOUND'}, 'NOT FOUND'],
+    ]) {
+        await withClient(credentials, (q, respond) => respond(200, {status}), async client => {
+            await nextChange(client);
+            assertEqual([client.data, client.error], [null, expected]);
+        });
+    }
 });
 
 test('changing the station drops old data and refetches', () => {
@@ -157,11 +163,14 @@ test('a newer refresh supersedes one still in flight', () => {
         }
     }, async client => {
         const release = await held;
+        const changes = [];
+        client.connect('changed', () => changes.push([client.data?.current_conditions.station, client.error]));
         client.refresh();
         await nextChange(client);
         release();
         await new Promise(resolve => GLib.timeout_add(GLib.PRIORITY_DEFAULT, 100, () => resolve()));
-        assertEqual([requests, client.data.current_conditions.station, client.error], [2, 'second', null]);
+        // Neither a cancellation error nor the late first response may surface.
+        assertEqual([requests, changes], [2, [['second', null]]]);
     });
 });
 

@@ -64,6 +64,7 @@ const ICONS = {
 const iconName = icon => `${ICONS[icon] ?? 'weather-severe-alert'}-symbolic`;
 const round = value => Number.isFinite(value) ? Math.round(value) : '--';
 const temp = value => `${round(value)}°`;
+const upcomingHours = (hourly, count) => hourly.filter(hour => hour.time * 1000 > Date.now()).slice(0, count);
 const formatHour = unix => formatShellTime(new Date(unix * 1000), {timeOnly: true, ampm: false});
 
 class TempestClient extends EventEmitter {
@@ -78,9 +79,10 @@ class TempestClient extends EventEmitter {
         this._cancellable = null;
         this._timeoutId = 0;
 
-        // Don't keep showing data for a different station or unit system.
+        // Unlike a failed fetch, these make the current data wrong, so drop it.
         const reset = () => {
             this._setResult(null, null, null);
+            this._restartTimer();
             this.refresh();
         };
         settings.connectObject(
@@ -128,6 +130,9 @@ class TempestClient extends EventEmitter {
 
         try {
             const bytes = await this._session.send_and_read_async(message, GLib.PRIORITY_DEFAULT, cancellable);
+            // A newer refresh may have started after the response arrived but before this ran.
+            if (cancellable.is_cancelled())
+                return;
             if (message.get_status() !== Soup.Status.OK)
                 throw new Error(`HTTP ${message.get_status()} ${message.get_reason_phrase()}`);
 
@@ -226,7 +231,7 @@ class TempestWeatherSection extends St.Button {
         const now = data.current_conditions;
         this._current.text = `${temp(now.air_temperature)} ${now.conditions ?? ''}`;
 
-        const hours = data.forecast.hourly.slice(0, DATE_MENU_HOURS_SHOWN);
+        const hours = upcomingHours(data.forecast.hourly, DATE_MENU_HOURS_SHOWN);
         if (this._grid.text_direction === Clutter.TextDirection.RTL)
             hours.reverse();
 
@@ -299,9 +304,10 @@ class TempestIndicator extends PanelMenu.Button {
 
         this._addCurrent(now, units);
         this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
-        this._addHourly(forecast.hourly.slice(0, HOURS_SHOWN));
+        this._addHourly(upcomingHours(forecast.hourly, HOURS_SHOWN));
         this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
-        for (const [i, day] of forecast.daily.slice(0, DAYS_SHOWN).entries()) {
+        const days = forecast.daily.filter(day => (day.day_start_local + 24 * 3600) * 1000 > Date.now());
+        for (const [i, day] of days.slice(0, DAYS_SHOWN).entries()) {
             const name = i === 0 ? 'Today' : GLib.DateTime.new_from_unix_local(day.day_start_local).format('%a');
             this._addDay(day, name);
         }

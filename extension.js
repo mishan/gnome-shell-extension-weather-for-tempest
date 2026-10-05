@@ -142,7 +142,7 @@ class TempestClient extends EventEmitter {
             this._setResult(data, units, null);
         } catch (e) {
             // Keep the last good data through transient failures such as resume from suspend.
-            if (!e.matches?.(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED))
+            if (!cancellable.is_cancelled())
                 this._setResult(this.data, this.units, e.message);
         }
     }
@@ -306,7 +306,8 @@ class TempestIndicator extends PanelMenu.Button {
         this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
         this._addHourly(upcomingHours(forecast.hourly, HOURS_SHOWN));
         this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
-        const days = forecast.daily.filter(day => (day.day_start_local + 24 * 3600) * 1000 > Date.now());
+        // A day lasts until the next one starts, which also handles DST days.
+        const days = forecast.daily.filter((day, i) => (forecast.daily[i + 1]?.day_start_local ?? Infinity) * 1000 > Date.now());
         for (const [i, day] of days.slice(0, DAYS_SHOWN).entries()) {
             const name = i === 0 ? 'Today' : GLib.DateTime.new_from_unix_local(day.day_start_local).format('%a');
             this._addDay(day, name);
